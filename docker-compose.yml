@@ -1,9 +1,11 @@
-# @fccview here!
-# 
-# This is the very bare minimum docker-compose file for degoog.
-# You can leverage valkey and postgres to scale your instance to crazy highs, but obviously
-# the more you add, the heavier the instance will be.
-# Please navigate to the `docker-compose-examples/` folder for the various configurations.
+# Degoog + Valkey shared cache + PostgreSQL indexer backend.
+# Good for: high-traffic public instances that want both cross-process caching
+# and a fairly scalable indexer.
+#
+# Setup:
+#   mkdir -p ./data && sudo chown -R 1000:1000 ./data
+#   Change POSTGRES_PASSWORD below before starting.
+#   Set DEGOOG_SETTINGS_PASSWORDS before exposing this instance to the internet.
 
 services:
   degoog:
@@ -13,3 +15,56 @@ services:
     ports:
       - "4444:4444"
     restart: unless-stopped
+    environment:
+      # Leave both unset only for trusted local/LAN use. If this instance is
+      # reachable from the internet, SET A PASSWORD: an unlocked instance lets
+      # anyone install extensions, which runs code on the server.
+      # DEGOOG_SETTINGS_PASSWORDS: "set-a-strong-password-here"
+      # When "true", every admin and store action stays behind the password
+      # above even on a local network.
+      DEGOOG_PUBLIC_INSTANCE: "false"
+      # Behind a reverse proxy, set this to the public URL so links such as
+      # /opensearch.xml use https.
+      # DEGOOG_BASE_URL: "https://search.example.com"
+      DEGOOG_VALKEY_URL: "redis://degoog-valkey:6379"
+      DEGOOG_POSTGRES: "postgresql://degoog:changeme@degoog-postgres:5432/degoog"
+    depends_on:
+      degoog-valkey:
+        condition: service_started
+      degoog-postgres:
+        condition: service_healthy
+  
+  degoog-valkey:
+    image: valkey/valkey:8-alpine
+    command: ["valkey-server", "--save", "", "--appendonly", "no"]
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  degoog-postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: degoog
+      POSTGRES_USER: degoog
+      POSTGRES_PASSWORD: changeme
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    user: "70:70"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U degoog -d degoog"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+volumes:
+  postgres-data:
